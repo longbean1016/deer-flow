@@ -128,13 +128,55 @@ export function readKnowledgeSources(
 // without eating the boundary char, so back-to-back citations both match. The
 // title may hold escaped brackets or a balanced […] group, as in arXiv page
 // titles ("[1706.03762] Attention Is All You Need"), but not a nested link:
-// Markdown then renders only the inner one. The URL sub-pattern consumes either
-// non-paren chars or a balanced (…) group, so disambiguation URLs like
-// .../Foo_(a)_(b) survive rather than truncating at the first inner paren.
-const CITATION_LINK_RE =
-  /(?<!!)\[citation:\s*((?:\\.|\[(?:\\.|[^[\]\\])*\](?!\()|[^[\]\\])+?)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)/gi;
+// Markdown then renders only the inner one. A small scanner reads the
+// destination after the opening `(`, so CommonMark angle-bracket destinations
+// and arbitrarily nested balanced parentheses do not truncate the URL.
+const CITATION_LINK_START_RE =
+  /(?<!!)\[citation:\s*((?:\\.|\[(?:\\.|[^[\]\\])*\](?!\()|[^[\]\\])+?)\]\(/gi;
+
+const HTTP_URL_PREFIX_RE = /^https?:\/\//i;
+const URL_WHITESPACE_RE = /\s/;
 
 const GENERIC_CITATION_TITLES = new Set(["source", "来源"]);
+
+function readCitationDestination(
+  markdown: string,
+  start: number,
+): string | null {
+  const angleBracketed = markdown[start] === "<";
+  const urlStart = angleBracketed ? start + 1 : start;
+  if (!HTTP_URL_PREFIX_RE.test(markdown.slice(urlStart, urlStart + 8))) {
+    return null;
+  }
+
+  let depth = 0;
+  for (let index = urlStart; index < markdown.length; index += 1) {
+    const char = markdown[index]!;
+    if (URL_WHITESPACE_RE.test(char)) {
+      return null;
+    }
+    if (angleBracketed) {
+      if (char === "<") {
+        return null;
+      }
+      if (char !== ">") {
+        continue;
+      }
+      return markdown[index + 1] === ")"
+        ? markdown.slice(urlStart, index)
+        : null;
+    }
+    if (char === "(") {
+      depth += 1;
+    } else if (char === ")") {
+      if (depth === 0) {
+        return markdown.slice(urlStart, index);
+      }
+      depth -= 1;
+    }
+  }
+  return null;
+}
 
 export function extractCitationSources(
   markdown: string,
@@ -148,15 +190,18 @@ export function extractCitationSources(
   const sourcesByUrl = new Map<string, CitationSource>();
   const referenceLabelsAt = createReferenceLabelReader(markdown, searchable);
 
-  for (const match of searchable.matchAll(CITATION_LINK_RE)) {
+  for (const match of searchable.matchAll(CITATION_LINK_START_RE)) {
+    const index = match.index ?? 0;
+    const rawUrl = readCitationDestination(searchable, index + match[0].length);
+    if (!rawUrl) {
+      continue;
+    }
     const rawTitle = (match[1] ?? "").trim();
-    const rawUrl = match[2] ?? "";
     const url = normalizeUrl(rawUrl);
     if (!url) {
       continue;
     }
 
-    const index = match.index ?? 0;
     if (
       rawTitle.includes("[") &&
       hasReferenceLink(rawTitle, referenceLabelsAt(index))

@@ -100,6 +100,36 @@ describe("extractCitationSources", () => {
     });
   });
 
+  it("keeps URLs with nested balanced parentheses", () => {
+    const markdown =
+      "[citation:W](https://en.wikipedia.org/wiki/Foo_(bar_(baz)))";
+
+    expect(extractCitationSources(markdown).map(({ url }) => url)).toEqual([
+      "https://en.wikipedia.org/wiki/Foo_(bar_(baz))",
+    ]);
+  });
+
+  it("accepts CommonMark angle-bracket destinations", () => {
+    const markdown = [
+      "[citation:Balanced](<https://example.com/Foo_(bar)>)",
+      "[citation:Unbalanced](<https://example.com/a)b(c>)",
+    ].join("\n");
+
+    expect(extractCitationSources(markdown).map(({ url }) => url)).toEqual([
+      "https://example.com/Foo_(bar)",
+      "https://example.com/a)b(c",
+    ]);
+  });
+
+  it("continues after an unclosed parenthesized destination", () => {
+    const markdown =
+      "[citation:Broken](https://example.com/Foo_(bar) [citation:Good](https://example.com/good)";
+
+    expect(extractCitationSources(markdown).map(({ url }) => url)).toEqual([
+      "https://example.com/good",
+    ]);
+  });
+
   it("keeps sources whose titles contain brackets", () => {
     const markdown = [
       "Transformers [citation:[1706.03762] Attention Is All You Need](https://arxiv.org/abs/1706.03762).",
